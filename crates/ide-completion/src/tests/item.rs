@@ -4,7 +4,10 @@
 //! in [crate::completions::mod_].
 use expect_test::expect;
 
-use crate::tests::{check, check_edit, check_with_base_items};
+use crate::{
+    context::CompletionContext,
+    tests::{TEST_CONFIG, check, check_edit, check_with_base_items, position},
+};
 
 #[test]
 fn target_type_or_trait_in_impl_block() {
@@ -30,6 +33,66 @@ impl Tra$0
             kw self::
         "#]],
     )
+}
+
+#[test]
+fn mytest() {
+    let code = r###"
+//- minicore: option, result, clone, copy, eq, ord, from, default, iterator, fn, drop, sized, fmt, send, sync
+fn main() {
+    let y = "abc";
+    bar($0);
+}
+fn foo(s: &str) -> u32 { }
+fn bar(u: u32) { }
+
+"###;
+    let (db, position) = position(code);
+    hir::attach_db(&db, || {
+        hir::db::HirDatabase::zalsa_register_downcaster(&db);
+        let cfg = TEST_CONFIG;
+        let (ctx, analysis) = &CompletionContext::new(&db, position, &cfg, None)?;
+        // println!("{:#?}", ctx);
+        println!(
+            "ty: {:?}",
+            ctx.expected_type.as_ref().map(|ty| ty.display(ctx.db, ctx.display_target).to_string())
+        );
+        return Some(0);
+        // List all names (functions, types, modules, etc.) visible in scope
+        use hir::{HirDisplay, ModuleDef, ScopeDef};
+        ctx.process_all_names_raw(&mut |name, def| {
+            let name = name.display(ctx.db, ctx.edition);
+            match def {
+                ScopeDef::Local(local) => {
+                    let ty = local.ty(ctx.db);
+                    println!("local {name}: {}", ty.display(ctx.db, ctx.display_target));
+                }
+                ScopeDef::ModuleDef(ModuleDef::Function(f)) => {
+                    let ret = f.ret_type(ctx.db);
+                    let params: Vec<_> = f
+                        .params_without_self(ctx.db)
+                        .into_iter()
+                        .map(|p| p.ty().display(ctx.db, ctx.display_target).to_string())
+                        .collect();
+                    println!(
+                        "fn {name}({}) -> {}",
+                        params.join(", "),
+                        ret.display(ctx.db, ctx.display_target)
+                    );
+                }
+                ScopeDef::ModuleDef(ModuleDef::Adt(adt)) => {
+                    println!("type {name}: {}", adt.ty(ctx.db).display(ctx.db, ctx.display_target));
+                }
+                ScopeDef::ModuleDef(ModuleDef::Trait(t)) => {
+                    println!("trait {name}");
+                }
+                _ => {
+                    println!("{name}: {def:?}");
+                }
+            }
+        });
+        Some(0)
+    });
 }
 
 #[test]
